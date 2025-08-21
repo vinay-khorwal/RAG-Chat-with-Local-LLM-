@@ -1,0 +1,8 @@
+# requirements.txt
+flask
+flask_cors
+ollama
+PyMuPDF
+chromadb
+pytesseract
+Pillow

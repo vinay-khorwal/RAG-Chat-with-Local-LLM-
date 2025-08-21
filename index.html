@@ -1,0 +1,1258 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>RAG Chat with Local LLM</title>
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --bg-dark: #1e293b;
+        --bg-medium: #334155;
+        --bg-light: #f1f5f9;
+        --bg-white: #ffffff;
+        --border-color: #e2e8f0;
+        --text-dark: #0f172a;
+        --text-light: #f8fafc;
+        --text-muted: #64748b;
+        --primary: #3b82f6;
+        --primary-hover: #2563eb;
+        --green: #22c55e;
+        --green-hover: #16a34a;
+        --red: #ef4444;
+        --orange: #f97316;
+        --font-family: "Inter", sans-serif;
+        /* NEW: CSS Variable for resizer */
+        --left-pane-width: 22%;
+      }
+
+      /* NEW: Universal box-sizing for easier layout */
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      body {
+        font-family: var(--font-family);
+        background-color: var(--bg-light);
+        margin: 0;
+        height: 100vh;
+        overflow: hidden;
+        color: var(--text-dark);
+        user-select: none;
+      }
+
+      .main-container {
+        display: flex;
+        height: 100%;
+        width: 100%;
+      }
+
+      .pane {
+        display: flex;
+        flex-direction: column;
+        flex-shrink: 0;
+        height: 100%;
+        overflow: hidden;
+      }
+
+      /* REFACTORED: Left pane layout */
+      #left-pane {
+        flex: 0 0 var(--left-pane-width); /* Don't grow, don't shrink, use CSS variable for basis */
+        min-width: 250px;
+        max-width: 50%; /* Prevent it from getting too large */
+        background-color: var(--bg-dark);
+        color: var(--text-light);
+        container-type: inline-size;
+        container-name: left-sidebar;
+        transition: min-width 0.3s ease-in-out, flex 0.3s ease-in-out;
+      }
+      #left-pane.collapsed {
+        flex-basis: 0 !important;
+        min-width: 0 !important;
+        padding: 0;
+        overflow: hidden;
+      }
+
+      /* REFACTORED: Middle pane layout */
+      #middle-pane {
+        flex: 1 1 0; /* Grow and shrink as needed, primary content area */
+        min-width: 400px;
+        background-color: var(--bg-white);
+      }
+
+      #right-pane {
+        flex: 0 0 450px; /* Don't grow or shrink, fixed width */
+        min-width: 350px; /* Add a min-width for resizing */
+        max-width: 50%; /* And a max-width */
+        background-color: var(--bg-light);
+        border-left: 1px solid var(--border-color);
+      }
+
+      /* REFACTORED: Resizer now has a different job */
+      .resizer {
+        flex: 0 0 5px; /* Fixed width */
+        background-color: var(--bg-light);
+        cursor: col-resize;
+        transition: background-color 0.2s ease, flex 0.3s ease-in-out;
+        z-index: 10;
+      }
+      .resizer:hover,
+      .resizer.is-dragging {
+        background-color: var(--primary);
+      }
+      .resizer.collapsed {
+        flex-basis: 0 !important;
+        min-width: 0 !important;
+      }
+      /* Custom Scrollbars */
+      ::-webkit-scrollbar {
+        width: 8px;
+      }
+      ::-webkit-scrollbar-track {
+        background: transparent;
+      }
+      ::-webkit-scrollbar-thumb {
+        background: #cbd5e1;
+        border-radius: 4px;
+      }
+      #left-pane ::-webkit-scrollbar-thumb {
+        background: #475569;
+      }
+      ::-webkit-scrollbar-thumb:hover {
+        background: #94a3b8;
+      }
+
+      .pane-header {
+        padding: 12px 20px;
+        border-bottom: 1px solid #475569;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .pane-header h2 {
+        margin: 0;
+        font-size: 1.1em;
+        font-weight: 600;
+        color: var(--text-light);
+      }
+      .pane-header svg {
+        width: 20px;
+        height: 20px;
+        stroke: var(--text-light);
+        opacity: 0.8;
+      }
+
+      #middle-pane .pane-header {
+        background-color: var(--bg-white);
+        border-bottom: 1px solid var(--border-color);
+        padding: 8px 12px;
+      }
+      #sidebar-toggle-btn {
+        background: none;
+        border: 1px solid transparent;
+        border-radius: 6px;
+        cursor: pointer;
+        padding: 6px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        transition: background-color 0.2s;
+      }
+      #sidebar-toggle-btn:hover {
+        background-color: var(--bg-light);
+        border-color: var(--border-color);
+      }
+      #sidebar-toggle-btn svg {
+        width: 20px;
+        height: 20px;
+        stroke: var(--text-muted);
+        stroke-width: 1.5;
+      }
+      #document-list-container {
+        flex-grow: 1;
+        overflow-y: auto;
+      }
+      .document-item {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 12px 20px;
+        font-size: 0.9em;
+        cursor: pointer;
+        border-left: 4px solid transparent;
+        transition: background-color 0.2s ease;
+      }
+      .document-item:hover {
+        background-color: var(--bg-medium);
+      }
+      .document-item.active-doc {
+        background-color: var(--bg-medium);
+        border-left-color: var(--primary);
+      }
+      .delete-btn {
+        opacity: 0;
+        background: none;
+        border: none;
+        color: #94a3b8;
+        cursor: pointer;
+        font-size: 1.4em;
+        transition: opacity 0.2s ease;
+        padding: 0 4px;
+        border-radius: 4px;
+      }
+      .document-item:hover .delete-btn {
+        opacity: 1;
+      }
+      .document-item .doc-name {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        padding-right: 10px;
+      }
+
+      #upload-section {
+        padding: 16px;
+        border-top: 1px solid #475569;
+      }
+      .upload-btn {
+        padding: 8px 12px;
+        font-size: 0.9em;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        width: 100%;
+        background-color: var(--green);
+        color: white;
+        border-radius: 6px;
+        cursor: pointer;
+        font-weight: 500;
+        transition: all 0.2s ease;
+        border: none;
+      }
+      .upload-btn:hover:not(:disabled) {
+        background-color: var(--green-hover);
+      }
+      .upload-btn:disabled {
+        background-color: #4ade80;
+        cursor: not-allowed;
+      }
+      .upload-btn svg {
+        width: 18px;
+        height: 18px;
+        flex-shrink: 0;
+      }
+      .upload-btn .spinner {
+        width: 16px;
+        height: 16px;
+        border: 2px solid rgba(255, 255, 255, 0.3);
+        border-top-color: #fff;
+        border-radius: 50%;
+        animation: spin 1s linear infinite;
+      }
+      #file-upload-input {
+        display: none;
+      }
+
+      #tab-bar {
+        background-color: #e2e8f0;
+        border-bottom: 1px solid var(--border-color);
+        overflow-x: auto;
+        overflow-y: hidden;
+        white-space: nowrap;
+        padding-left: 5px;
+        padding-right: 10px;
+        scrollbar-width: thin;
+        scrollbar-color: #bdc5d1 transparent;
+      }
+      #tab-bar::-webkit-scrollbar {
+        height: 6px;
+      }
+      #tab-bar::-webkit-scrollbar-track {
+        background: transparent;
+      }
+      #tab-bar::-webkit-scrollbar-thumb {
+        background-color: #bdc5d1;
+        border-radius: 3px;
+      }
+
+      .pdf-tab {
+        display: inline-flex;
+        align-items: center;
+        padding: 10px 12px;
+        border-right: 1px solid #d1d5db;
+        cursor: pointer;
+        font-size: 0.85em;
+        color: var(--text-muted);
+        max-width: 200px;
+      }
+      .pdf-tab.active {
+        background-color: var(--bg-white);
+        color: var(--text-dark);
+        font-weight: 500;
+      }
+      .pdf-tab span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .close-tab-btn {
+        margin-left: 10px;
+        border: none;
+        background: none;
+        color: var(--text-muted);
+        font-size: 1.2em;
+        border-radius: 50%;
+        padding: 2px 4px;
+        cursor: pointer;
+      }
+      .close-tab-btn:hover {
+        background-color: #d1d5db;
+        color: var(--text-dark);
+      }
+
+      #viewer-container {
+        flex-grow: 1;
+        position: relative;
+      }
+      #viewer-container > iframe {
+        position: absolute;
+        width: 100%;
+        height: 100%;
+        border: none;
+        display: none;
+      }
+      #viewer-container > iframe.active {
+        display: block;
+      }
+      #viewer-placeholder {
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        align-items: center;
+        height: 100%;
+        color: var(--text-muted);
+        text-align: center;
+        padding: 20px;
+      }
+      #viewer-placeholder svg {
+        width: 60px;
+        height: 60px;
+        stroke: #cbd5e1;
+        margin-bottom: 20px;
+      }
+
+      #right-pane .pane-header {
+        background-color: var(--bg-dark);
+        border-bottom: none;
+      }
+      .search-mode-selector {
+        padding: 12px 20px;
+        background-color: var(--bg-light);
+        border-bottom: 1px solid var(--border-color);
+        display: flex;
+        gap: 24px;
+      }
+      .search-mode-selector input {
+        display: none;
+      }
+      .search-mode-selector label {
+        cursor: pointer;
+        font-size: 0.9em;
+        font-weight: 500;
+        color: var(--text-muted);
+        transition: color 0.2s ease-in-out;
+      }
+      .search-mode-selector input:checked + label {
+        color: var(--primary);
+      }
+      .search-mode-selector label[for="search-mode-single"] {
+        opacity: 0.5;
+        pointer-events: none;
+      }
+      .search-mode-selector label[for="search-mode-single"].enabled {
+        opacity: 1;
+        pointer-events: auto;
+      }
+
+      .chat-box {
+        flex-grow: 1;
+        overflow-y: auto;
+        padding: 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+      .message {
+        max-width: 90%;
+        padding: 12px 16px;
+        border-radius: 12px;
+        line-height: 1.5;
+        word-wrap: break-word;
+      }
+      .message p:first-child,
+      .message ul:first-child,
+      .message pre:first-child {
+        margin-top: 0;
+      }
+      .message p:last-child,
+      .message ul:last-child,
+      .message pre:last-child {
+        margin-bottom: 0;
+      }
+      .message.user {
+        background-color: var(--primary);
+        color: white;
+        align-self: flex-end;
+      }
+      .message.assistant {
+        background-color: var(--bg-white);
+        color: var(--text-dark);
+        align-self: flex-start;
+        border: 1px solid var(--border-color);
+      }
+      .message.assistant.is-typing {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        border: none;
+        background-color: transparent;
+      }
+      .message.assistant.is-typing .dot {
+        width: 8px;
+        height: 8px;
+        background-color: var(--text-muted);
+        border-radius: 50%;
+        animation: typing-bounce 1.4s infinite ease-in-out both;
+      }
+
+      .input-area {
+        padding: 15px 20px;
+        background-color: var(--bg-light);
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        border-top: 1px solid var(--border-color);
+      }
+      #user-input {
+        flex-grow: 1;
+        border: 1px solid var(--border-color);
+        border-radius: 8px;
+        padding: 12px 16px;
+        font-size: 1em;
+        background-color: var(--bg-white);
+        resize: none;
+        line-height: 1.4;
+        font-family: var(--font-family);
+      }
+      #user-input:focus {
+        outline: none;
+        border-color: var(--primary);
+        box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2);
+      }
+      #send-btn {
+        background-color: var(--primary);
+        border: none;
+        border-radius: 6px;
+        padding: 10px;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        transition: background-color 0.2s;
+      }
+      #send-btn svg {
+        color: white;
+        width: 22px;
+        height: 22px;
+      }
+      #send-btn:hover:not(:disabled) {
+        background-color: var(--primary-hover);
+      }
+      #send-btn:disabled {
+        background-color: #93c5fd;
+        cursor: not-allowed;
+      }
+
+      #toast-container {
+        position: fixed;
+        top: 20px;
+        right: 20px;
+        z-index: 1000;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .toast {
+        display: flex;
+        align-items: center;
+        padding: 12px 16px;
+        border-radius: 6px;
+        color: white;
+        font-size: 0.9em;
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+        transform: translateX(120%);
+        opacity: 0;
+        animation: toast-in 0.5s forwards, toast-out 0.5s 4.5s forwards;
+      }
+      .toast.success {
+        background-color: var(--green);
+      }
+      .toast.error {
+        background-color: var(--red);
+      }
+      .toast.info {
+        background-color: var(--orange);
+      }
+
+      @keyframes toast-in {
+        to {
+          transform: translateX(0);
+          opacity: 1;
+        }
+      }
+      @keyframes toast-out {
+        to {
+          transform: translateX(120%);
+          opacity: 0;
+        }
+      }
+      @keyframes typing-bounce {
+        0%,
+        80%,
+        100% {
+          transform: scale(0);
+        }
+        40% {
+          transform: scale(1);
+        }
+      }
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+
+      @container left-sidebar (max-width: 280px) {
+        .upload-btn span {
+          display: none;
+        }
+        .upload-btn {
+          padding-left: 12px;
+          padding-right: 12px;
+        }
+      }
+      @media (max-width: 1024px) {
+        body {
+          overflow-y: auto;
+        }
+        .main-container {
+          flex-direction: column;
+          height: auto;
+        }
+        .pane {
+          flex-basis: auto !important;
+          width: 100% !important;
+          min-height: 80vh;
+          border-left: none !important;
+        }
+        #middle-pane,
+        #right-pane {
+          border-top: 2px solid var(--border-color);
+        }
+        .resizer {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="main-container">
+      <!-- LEFT PANE -->
+      <div id="left-pane" class="pane">
+        <div class="pane-header">
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+          >
+            <path
+              d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"
+            ></path>
+            <polyline points="14 2 14 8 20 8"></polyline>
+          </svg>
+          <h2>Documents</h2>
+        </div>
+        <div id="document-list-container"></div>
+        <div id="upload-section">
+          <label
+            for="file-upload-input"
+            id="upload-btn-label"
+            class="upload-btn"
+          >
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+            >
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="17 8 12 3 7 8"></polyline>
+              <line x1="12" y1="3" x2="12" y2="15"></line>
+            </svg>
+            <span>Upload Document</span>
+          </label>
+          <input
+            type="file"
+            id="file-upload-input"
+            accept=".pdf,.png,.jpg,.jpeg,.tiff,.bmp"
+            hidden
+          />
+        </div>
+      </div>
+
+      <div class="resizer" id="resizer-left"></div>
+
+      <!-- MIDDLE PANE -->
+      <div id="middle-pane" class="pane">
+        <div class="pane-header">
+          <button id="sidebar-toggle-btn" title="Toggle Document List">
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+            >
+              <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+              <line x1="9" y1="3" x2="9" y2="21"></line>
+            </svg>
+          </button>
+        </div>
+        <div id="tab-bar"></div>
+        <div id="viewer-container">
+          <div id="viewer-placeholder">
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+            >
+              <path
+                d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"
+              ></path>
+            </svg>
+            <h3>Welcome to RAG Chat!</h3>
+            <p>Click a document on the left to open it.</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- RIGHT PANE -->
+      <div id="right-pane" class="pane">
+        <div class="pane-header">
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+          >
+            <path
+              d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"
+            ></path>
+          </svg>
+          <h2>Chat Assistant</h2>
+        </div>
+        <div class="search-mode-selector">
+          <input
+            type="radio"
+            name="search-mode"
+            value="all"
+            id="search-mode-all"
+            checked
+          />
+          <label for="search-mode-all">Search All Docs</label>
+          <input
+            type="radio"
+            name="search-mode"
+            value="single"
+            id="search-mode-single"
+            disabled
+          />
+          <label for="search-mode-single" id="single-doc-label"
+            >Search Active Tab</label
+          >
+        </div>
+        <div class="chat-box" id="chat-box"></div>
+        <div class="input-area">
+          <textarea
+            id="user-input"
+            placeholder="Ask a question…"
+            disabled
+            rows="1"
+          ></textarea>
+          <button id="send-btn" disabled title="Send Message">
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              fill="currentColor"
+              viewBox="0 0 16 16"
+            >
+              <path
+                d="M15.854.146a.5.5 0 0 1 .11.54l-5.819 14.547a.75.75 0 0 1-1.329.124l-3.178-4.995L.643 7.184a.75.75 0 0 1 .124-1.33L15.314.037a.5.5 0 0 1 .54.11ZM6.636 10.07l2.761 4.338L14.13 2.576 6.636 10.07Zm6.787-8.201L1.591 6.602l4.339 2.76 7.494-7.493Z"
+              />
+            </svg>
+          </button>
+        </div>
+      </div>
+    </div>
+    <div id="toast-container"></div>
+
+    <script>
+      // --- DOM Element Selection ---
+      const leftPane = document.getElementById("left-pane");
+      const resizerLeft = document.getElementById("resizer-left");
+      const sidebarToggleBtn = document.getElementById("sidebar-toggle-btn");
+      const docListContainer = document.getElementById(
+        "document-list-container"
+      );
+      const fileUploadInput = document.getElementById("file-upload-input");
+      const uploadBtnLabel = document.getElementById("upload-btn-label");
+      const viewerPlaceholder = document.getElementById("viewer-placeholder");
+      const chatBox = document.getElementById("chat-box");
+      const userInput = document.getElementById("user-input");
+      const sendBtn = document.getElementById("send-btn");
+      const singleDocRadio = document.getElementById("search-mode-single");
+      const singleDocLabel = document.getElementById("single-doc-label");
+      const tabBar = document.getElementById("tab-bar");
+      const viewerContainer = document.getElementById("viewer-container");
+      const toastContainer = document.getElementById("toast-container");
+
+      const originalUploadBtnHTML = uploadBtnLabel.innerHTML;
+
+      // --- Application State ---
+      let appState = {
+        messageHistory: [],
+        documentCount: 0,
+        isAwaitingResponse: false,
+        openTabs: new Map(), // Stores { id, filename, tabElement, iframeElement }
+        activeTabId: null,
+      };
+
+      // --- Event Listeners ---
+      document.addEventListener("DOMContentLoaded", () => {
+        marked.setOptions({ breaks: true, gfm: true, sanitize: true });
+        loadSession();
+        loadDocuments();
+        initResizablePanes();
+        setupEventListeners();
+        if (appState.messageHistory.length === 0) {
+          addMessageToBox(
+            marked.parse(
+              "Hello! I'm ready to answer questions about your documents. Please upload a document to get started."
+            ),
+            "assistant"
+          );
+        }
+      });
+
+      function setupEventListeners() {
+        sidebarToggleBtn.addEventListener("click", toggleSidebar);
+        userInput.addEventListener("keydown", handleInputKeydown);
+        userInput.addEventListener("input", handleInput);
+        sendBtn.addEventListener("click", sendMessage);
+        fileUploadInput.addEventListener("change", (e) =>
+          handleFileUpload(e.target.files[0])
+        );
+      }
+
+      // --- Core Functions ---
+      async function loadDocuments() {
+        try {
+          const response = await fetch("http://localhost:5000/documents");
+          if (!response.ok) {
+            throw new Error(
+              "Server not responding. Please ensure the backend is running."
+            );
+          }
+          const documents = await response.json();
+          appState.documentCount = documents.length;
+          renderDocumentList(documents);
+          updateChatUI();
+        } catch (error) {
+          console.error("Error loading documents:", error);
+          showToast(error.message, "error");
+          docListContainer.innerHTML = `<p style="color:var(--red); padding:10px 20px;">Could not load documents from server.</p>`;
+          updateChatUI(true); // Server error state
+        }
+      }
+
+      async function sendMessage() {
+        const query = userInput.value.trim();
+        if (
+          query === "" ||
+          appState.documentCount === 0 ||
+          appState.isAwaitingResponse
+        )
+          return;
+
+        addMessageToBox(query, "user");
+        appState.messageHistory.push({ role: "user", content: query });
+        userInput.value = "";
+        userInput.style.height = "auto";
+        setChatInputDisabled(true);
+        addTypingIndicator();
+
+        const searchMode = document.querySelector(
+          'input[name="search-mode"]:checked'
+        ).value;
+        const documentId =
+          searchMode === "single" ? appState.activeTabId : null;
+
+        if (searchMode === "single" && !documentId) {
+          removeTypingIndicator();
+          addMessageToBox(
+            "Please open a document tab to search within it.",
+            "assistant"
+          );
+          setChatInputDisabled(false);
+          showToast(
+            "You must select a document to use this search mode.",
+            "info"
+          );
+          return;
+        }
+
+        try {
+          const response = await fetch("http://localhost:5000/chat", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              messages: appState.messageHistory,
+              searchMode,
+              documentId,
+            }),
+          });
+
+          if (!response.ok) {
+            const errorData = await response.json();
+            throw new Error(
+              errorData.error ||
+                `Chat request failed with status ${response.status}`
+            );
+          }
+
+          const assistantResponse = await response.json();
+          removeTypingIndicator();
+          addMessageToBox(marked.parse(assistantResponse.content), "assistant");
+          appState.messageHistory.push(assistantResponse);
+        } catch (error) {
+          removeTypingIndicator();
+          addMessageToBox(
+            `<strong>Error:</strong> ${error.message}`,
+            "assistant"
+          );
+          showToast(error.message, "error");
+        } finally {
+          setChatInputDisabled(false);
+          saveSession();
+        }
+      }
+
+      /**
+       * FIX 1: Ensures the document list and the new tab open instantly after upload.
+       * Uses the ID and filename returned by the server immediately.
+       */
+      async function handleFileUpload(file) {
+        if (!file) return;
+
+        const allowedTypes = [
+          "application/pdf",
+          "image/png",
+          "image/jpeg",
+          "image/tiff",
+          "image/bmp",
+        ];
+        const fileExt = file.name.split(".").pop().toLowerCase();
+
+        // Basic check based on file extension
+        if (
+          !allowedTypes.some((type) => file.type.includes(type)) &&
+          !["png", "jpg", "jpeg", "tiff", "bmp", "pdf"].includes(fileExt)
+        ) {
+          return showToast(
+            "Invalid file type. Please upload a PDF or image.",
+            "error"
+          );
+        }
+
+        fileUploadInput.disabled = true;
+        uploadBtnLabel.innerHTML = `<div class="spinner"></div><span>Processing...</span>`;
+        uploadBtnLabel.disabled = true;
+
+        const formData = new FormData();
+        formData.append("file", file);
+
+        try {
+          const response = await fetch("http://localhost:5000/upload", {
+            method: "POST",
+            body: formData,
+          });
+          const result = await response.json();
+
+          if (!response.ok) {
+            throw new Error(result.error || "Upload failed");
+          }
+
+          // Step 1: Reload document list for visual update
+          await loadDocuments();
+
+          // Step 2: Open and switch to the newly uploaded tab immediately
+          // Note: The server result must contain doc_id and filename.
+          openOrSwitchToTab(result.doc_id, result.filename);
+
+          showToast(`Successfully uploaded "${result.filename}"`, "success");
+        } catch (error) {
+          showToast(`Upload Error: ${error.message}`, "error");
+        } finally {
+          fileUploadInput.value = null; // Reset input
+          fileUploadInput.disabled = false;
+          uploadBtnLabel.innerHTML = originalUploadBtnHTML;
+          uploadBtnLabel.disabled = false;
+        }
+      }
+
+      async function handleDeleteClick(docId, filename) {
+        if (
+          !confirm(
+            `Are you sure you want to delete "${filename}"?\nThis action cannot be undone.`
+          )
+        ) {
+          return;
+        }
+        try {
+          const response = await fetch(
+            `http://localhost:5000/documents/${docId}`,
+            {
+              method: "DELETE",
+            }
+          );
+          if (!response.ok) throw new Error((await response.json()).error);
+
+          showToast(`Deleted "${filename}"`, "success");
+          if (appState.openTabs.has(docId)) {
+            closeTab(docId);
+          }
+          loadDocuments();
+        } catch (error) {
+          showToast(`Error: ${error.message}`, "error");
+        }
+      }
+
+      // --- UI & DOM Manipulation ---
+      function toggleSidebar() {
+        leftPane.classList.toggle("collapsed");
+        resizerLeft.classList.toggle("collapsed");
+      }
+
+      function addMessageToBox(content, role) {
+        const isScrolledToBottom =
+          chatBox.scrollHeight - chatBox.clientHeight <= chatBox.scrollTop + 50;
+        const messageEl = document.createElement("div");
+        messageEl.classList.add("message", role);
+        if (role === "user") {
+          const p = document.createElement("p");
+          p.textContent = content;
+          messageEl.appendChild(p);
+        } else {
+          messageEl.innerHTML = content;
+        }
+        chatBox.appendChild(messageEl);
+        if (isScrolledToBottom) {
+          chatBox.scrollTop = chatBox.scrollHeight;
+        }
+        return messageEl;
+      }
+
+      function renderDocumentList(documents) {
+        docListContainer.innerHTML = "";
+        if (documents.length === 0) {
+          docListContainer.innerHTML =
+            '<p style="padding:16px 20px; color: var(--text-muted);">No documents uploaded.</p>';
+          return;
+        }
+        documents.forEach((doc) => {
+          const item = document.createElement("div");
+          item.className = "document-item";
+          // Ensure proper conversion as doc.id comes as a number from the server
+          if (parseInt(doc.id) === appState.activeTabId) {
+            item.classList.add("active-doc");
+          }
+          item.dataset.id = doc.id;
+          item.dataset.filename = doc.filename;
+          item.innerHTML = `<span class="doc-name" title="${doc.filename}">${doc.filename}</span><button class="delete-btn" title="Delete document">&times;</button>`;
+
+          item.querySelector(".delete-btn").onclick = (e) => {
+            e.stopPropagation();
+            handleDeleteClick(doc.id, doc.filename);
+          };
+          item.onclick = () => openOrSwitchToTab(doc.id, doc.filename);
+          docListContainer.appendChild(item);
+        });
+      }
+
+      function openOrSwitchToTab(id, filename) {
+        // Convert ID to integer for reliable map lookup/comparison
+        id = parseInt(id);
+
+        if (appState.openTabs.has(id)) {
+          switchToTab(id);
+          return;
+        }
+        const tabElement = createTabElement(id, filename);
+        const iframeElement = createIframeElement(id, filename);
+
+        tabBar.appendChild(tabElement);
+        viewerContainer.appendChild(iframeElement);
+
+        appState.openTabs.set(id, { filename, tabElement, iframeElement });
+        switchToTab(id);
+      }
+
+      /**
+       * FIX 2: Added requestAnimationFrame to ensure smooth UI transitions,
+       * solving issues where the tab might not switch visibly instantly.
+       */
+      function switchToTab(id) {
+        id = parseInt(id); // Ensure ID is integer
+        appState.activeTabId = id;
+
+        requestAnimationFrame(() => {
+          appState.openTabs.forEach((tab, tabId) => {
+            const isActive = tabId === id;
+            tab.tabElement.classList.toggle("active", isActive);
+            tab.iframeElement.classList.toggle("active", isActive);
+          });
+
+          document.querySelectorAll(".document-item").forEach((item) => {
+            item.classList.toggle(
+              "active-doc",
+              parseInt(item.dataset.id) === id
+            );
+          });
+
+          updateViewerState();
+          updateChatContextForTabs();
+          saveSession();
+        });
+      }
+
+      function closeTab(id) {
+        id = parseInt(id);
+        if (!appState.openTabs.has(id)) return;
+        const { tabElement, iframeElement } = appState.openTabs.get(id);
+        tabElement.remove();
+        iframeElement.remove();
+        appState.openTabs.delete(id);
+
+        if (appState.activeTabId === id) {
+          appState.activeTabId =
+            appState.openTabs.size > 0
+              ? Array.from(appState.openTabs.keys()).pop()
+              : null;
+          if (appState.activeTabId) {
+            switchToTab(appState.activeTabId);
+          } else {
+            updateViewerState();
+            updateChatContextForTabs();
+            document
+              .querySelectorAll(".document-item")
+              .forEach((item) => item.classList.remove("active-doc"));
+          }
+        }
+        saveSession();
+      }
+
+      function updateChatUI(isServerError = false) {
+        const hasDocuments = appState.documentCount > 0;
+        if (isServerError) {
+          userInput.disabled = true;
+          sendBtn.disabled = true;
+          userInput.placeholder = "Cannot connect to server.";
+        } else if (hasDocuments) {
+          setChatInputDisabled(appState.isAwaitingResponse);
+          userInput.placeholder = "Ask a question…";
+        } else {
+          userInput.disabled = true;
+          sendBtn.disabled = true;
+          userInput.placeholder = "Upload a document to enable chat.";
+          if (appState.messageHistory.length > 1) {
+            chatBox.innerHTML = "";
+            appState.messageHistory = [];
+            addMessageToBox(
+              marked.parse(
+                "All documents have been removed. Please upload a new one to continue."
+              ),
+              "assistant"
+            );
+            saveSession();
+          }
+        }
+      }
+
+      // --- Session Management & Helpers ---
+      function saveSession() {
+        sessionStorage.setItem(
+          "ragChatSession",
+          JSON.stringify({
+            messageHistory: appState.messageHistory,
+            openTabIds: Array.from(appState.openTabs.keys()),
+            activeTabId: appState.activeTabId,
+          })
+        );
+      }
+
+      function loadSession() {
+        const sessionData = sessionStorage.getItem("ragChatSession");
+        if (sessionData) {
+          try {
+            const parsedData = JSON.parse(sessionData);
+            appState.messageHistory = parsedData.messageHistory || [];
+            chatBox.innerHTML = "";
+            appState.messageHistory.forEach((msg) => {
+              const content =
+                msg.role === "user" ? msg.content : marked.parse(msg.content);
+              addMessageToBox(content, msg.role);
+            });
+            appState.activeTabId = parsedData.activeTabId || null;
+          } catch (e) {
+            console.error("Could not parse session data", e);
+            sessionStorage.removeItem("ragChatSession");
+          }
+        }
+      }
+
+      function handleInput() {
+        sendBtn.disabled = userInput.value.trim() === "";
+        userInput.style.height = "auto";
+        userInput.style.height = userInput.scrollHeight + "px";
+      }
+      function handleInputKeydown(e) {
+        if (e.key === "Enter" && !e.shiftKey) {
+          e.preventDefault();
+          sendMessage();
+        }
+      }
+      function showToast(message, type = "info") {
+        const toast = document.createElement("div");
+        toast.className = `toast ${type}`;
+        toast.textContent = message;
+        toastContainer.appendChild(toast);
+        setTimeout(() => toast.remove(), 5000);
+      }
+      function setChatInputDisabled(isDisabled) {
+        appState.isAwaitingResponse = isDisabled;
+        userInput.disabled = isDisabled;
+        sendBtn.disabled = isDisabled || userInput.value.trim() === "";
+        if (!isDisabled) {
+          userInput.focus();
+          handleInput();
+        }
+      }
+      function addTypingIndicator() {
+        const indicator = document.createElement("div");
+        indicator.id = "typing-indicator";
+        indicator.classList.add("message", "assistant", "is-typing");
+        indicator.innerHTML = `<div class="dot"></div><div class="dot"></div><div class="dot"></div>`;
+        chatBox.appendChild(indicator);
+        chatBox.scrollTop = chatBox.scrollHeight;
+      }
+      function removeTypingIndicator() {
+        const indicator = document.getElementById("typing-indicator");
+        if (indicator) indicator.remove();
+      }
+      function createTabElement(id, filename) {
+        const tab = document.createElement("div");
+        tab.className = "pdf-tab";
+        tab.dataset.id = id;
+        tab.innerHTML = `<span title="${filename}">${filename}</span><button class="close-tab-btn">&times;</button>`;
+        tab.onclick = (e) => {
+          if (e.target.tagName !== "BUTTON") switchToTab(id);
+        };
+        tab.querySelector(".close-tab-btn").onclick = (e) => {
+          e.stopPropagation();
+          closeTab(id);
+        };
+        return tab;
+      }
+      function createIframeElement(id, filename) {
+        const iframe = document.createElement("iframe");
+        iframe.dataset.id = id;
+        // The filename must be URL-encoded for safety when used in the URL
+        const encodedFilename = encodeURIComponent(filename);
+        iframe.src = `http://localhost:5000/view/${encodedFilename}`;
+        return iframe;
+      }
+      function updateViewerState() {
+        viewerPlaceholder.style.display =
+          appState.openTabs.size > 0 ? "none" : "flex";
+      }
+      function updateChatContextForTabs() {
+        if (appState.activeTabId) {
+          singleDocRadio.disabled = false;
+          singleDocLabel.classList.add("enabled");
+          // Force select single doc mode when a tab is active for intuitive RAG
+          document.getElementById("search-mode-all").checked = false;
+          singleDocRadio.checked = true;
+        } else {
+          singleDocRadio.disabled = true;
+          singleDocLabel.classList.remove("enabled");
+          document.getElementById("search-mode-all").checked = true;
+          singleDocRadio.checked = false;
+        }
+      }
+
+      // --- Resizable Panes Logic ---
+      function initResizablePanes() {
+        const mainContainer = document.querySelector(".main-container");
+        const resizer = document.getElementById("resizer-left");
+        let isDragging = false;
+        resizer.addEventListener("mousedown", (e) => {
+          e.preventDefault();
+          isDragging = true;
+          resizer.classList.add("is-dragging");
+          document.body.style.cursor = "col-resize";
+          document.addEventListener("mousemove", onMouseMove);
+          document.addEventListener("mouseup", onMouseUp);
+        });
+        function onMouseMove(e) {
+          if (!isDragging) return;
+          const containerRect = mainContainer.getBoundingClientRect();
+          const newLeftWidth =
+            ((e.clientX - containerRect.left) / containerRect.width) * 100;
+          mainContainer.style.setProperty(
+            "--left-pane-width",
+            `${newLeftWidth}%`
+          );
+        }
+        function onMouseUp() {
+          isDragging = false;
+          resizer.classList.remove("is-dragging");
+          document.body.style.cursor = "default";
+          document.removeEventListener("mousemove", onMouseMove);
+          document.removeEventListener("mouseup", onMouseUp);
+        }
+      }
+    </script>
+  </body>
+</html>
